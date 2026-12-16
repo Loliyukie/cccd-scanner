@@ -1,0 +1,1406 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Quét & Nắn Phẳng Thẻ CCCD (AI DocAligner + OpenCV)</title>
+    <!-- Tải Tailwind CSS để xây dựng giao diện hiện đại, đáp ứng đa thiết bị -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Thư viện ONNX Runtime Web để chạy mô hình docaligner-lcnet100.onnx nội bộ trên trình duyệt -->
+    <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.19.2/dist/ort.min.js"></script>
+    <!-- Thư viện JSZip để đóng gói tải xuống hàng loạt -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <!-- Font Inter hỗ trợ tiếng Việt sắc nét -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            touch-action: pan-y;
+        }
+        /* Ngăn chặn hành vi kéo/cuộn mặc định của trình duyệt khi chạm vào vùng chỉnh sửa ảnh */
+        #editorCanvas {
+            touch-action: none;
+            cursor: crosshair;
+        }
+        /* Hiệu ứng kính lúp phóng đại */
+        #magnifier {
+            pointer-events: none;
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.4), 0 0 0 3px #3b82f6;
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col">
+
+    <!-- Thanh tiêu đề & Trạng thái AI ONNX + OpenCV -->
+    <header class="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm">
+        <div class="max-w-5xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2.5">
+                <div class="bg-blue-600 text-white p-2 rounded-xl shadow-sm">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z" />
+                    </svg>
+                </div>
+                <div>
+                    <h1 class="text-lg font-bold text-slate-900 leading-tight">Quét & Nắn Phẳng CCCD (AI)</h1>
+                    <p class="text-xs text-slate-500">DocAligner ONNX + OpenCV.js • Xử lý 100% nội bộ trên trình duyệt</p>
+                </div>
+            </div>
+
+            <!-- Cụm huy hiệu trạng thái thư viện OpenCV.js & Model ONNX -->
+            <div class="flex flex-wrap items-center gap-2">
+                <!-- Trạng thái Model ONNX -->
+                <div id="onnxStatusBadge" class="flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200">
+                    <span id="onnxStatusSpinner" class="w-2.5 h-2.5 rounded-full bg-amber-500 animate-ping"></span>
+                    <span id="onnxStatusText">Đang nạp mô hình AI ONNX...</span>
+                </div>
+
+                <!-- Trạng thái OpenCV.js -->
+                <div id="cvStatusBadge" class="flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200">
+                    <span id="cvStatusSpinner" class="w-2.5 h-2.5 rounded-full bg-amber-500 animate-ping"></span>
+                    <span id="cvStatusText">Đang tải OpenCV.js...</span>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <!-- Biểu ngữ cảnh báo chi tiết & hỗ trợ nạp model qua URL hoặc chọn file từ máy -->
+    <div id="onnxErrorBanner" class="hidden max-w-5xl w-full mx-auto px-4 pt-4">
+        <div class="bg-red-50 border border-red-200 text-red-800 rounded-2xl p-4 flex items-start gap-3 shadow-sm">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-red-600 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+            </svg>
+            <div class="flex-1 text-xs sm:text-sm">
+                <h3 class="font-bold text-red-900">Chưa nạp được mô hình AI (fastvit_sa24_h_e_bifpn_256_fp32.onnx)</h3>
+                <p id="onnxErrorDetail" class="mt-1 text-red-700">Bạn có thể dán <strong>link URL trực tiếp</strong> (từ Hugging Face / GitHub jsDelivr) hoặc <strong>chọn file .onnx từ máy</strong> để nạp ngay:</p>
+                
+                <!-- Ô dán URL trực tiếp & lưu tự động vào localStorage -->
+                <div class="mt-2.5 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                    <input type="url" id="onnxUrlInput" placeholder="https://huggingface.co/.../resolve/main/docaligner-lcnet100.onnx" class="flex-1 px-3 py-1.5 bg-white border border-red-300 rounded-lg text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                    <button id="loadOnnxUrlBtn" class="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium rounded-lg shadow-sm transition shrink-0">
+                        Nạp từ URL & Lưu lại
+                    </button>
+                </div>
+
+                <div class="mt-2.5 flex flex-wrap items-center gap-2">
+                    <label for="onnxFileInput" class="cursor-pointer px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium rounded-lg shadow-sm transition inline-flex items-center gap-1.5">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+                        </svg>
+                        <span>Hoặc chọn file .onnx từ máy</span>
+                    </label>
+                    <input type="file" id="onnxFileInput" accept=".onnx" class="hidden">
+                    <button id="retryOnnxBtn" class="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white text-xs font-medium rounded-lg shadow-sm transition">
+                        Thử nạp lại mặc định
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Hộp thông báo trạng thái/lỗi (Thay thế alert) -->
+    <div id="toastContainer" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full px-4 pointer-events-none"></div>
+
+    <!-- Nội dung chính -->
+    <main class="flex-1 max-w-5xl w-full mx-auto px-4 py-6 flex flex-col gap-6">
+
+        <!-- Bước 1: Chọn nguồn ảnh đầu vào -->
+        <section class="bg-white p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200">
+            <div class="flex flex-col sm:flex-row items-center justify-between gap-4">
+                <div>
+                    <h2 class="text-base font-semibold text-slate-800">1. Chọn hoặc chụp ảnh thẻ CCCD</h2>
+                    <p class="text-xs sm:text-sm text-slate-500 mt-0.5">AI DocAligner sẽ tự động định vị 4 góc thẻ ngay khi bạn tải ảnh lên.</p>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-3 w-full sm:w-auto">
+                    <!-- Nút tải nhiều ảnh từ thiết bị -->
+                    <label for="fileInput" id="uploadBtnLabel" class="flex-1 sm:flex-initial cursor-pointer inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white text-sm font-medium rounded-xl shadow-sm transition opacity-50 pointer-events-none">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+                        </svg>
+                        <span>Tải ảnh lên (Chọn nhiều)</span>
+                    </label>
+                    <input type="file" id="fileInput" accept="image/*" multiple class="hidden" disabled>
+
+                    <!-- Nút mở Camera trực tiếp -->
+                    <button id="openCameraBtn" disabled class="flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-slate-800 hover:bg-slate-900 active:bg-black text-white text-sm font-medium rounded-xl shadow-sm transition opacity-50 pointer-events-none">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
+                        </svg>
+                        <span>Chụp Camera</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Khung giao diện Camera trực tiếp (Ẩn mặc định) -->
+            <div id="cameraContainer" class="hidden mt-5 pt-5 border-t border-slate-100 flex flex-col items-center">
+                <div class="relative w-full max-w-lg bg-black rounded-2xl overflow-hidden shadow-md aspect-[4/3] flex items-center justify-center">
+                    <video id="cameraVideo" autoplay playsinline class="w-full h-full object-cover"></video>
+                    <!-- Khung hướng dẫn đặt thẻ CCCD khi chụp -->
+                    <div class="absolute inset-0 pointer-events-none flex items-center justify-center p-6">
+                        <div class="w-full aspect-[1.586/1] border-2 border-dashed border-white/80 rounded-xl shadow-[0_0_0_9999px_rgba(0,0,0,0.45)] flex items-end justify-center pb-2">
+                            <span class="text-white/90 text-xs bg-black/50 px-2.5 py-1 rounded-full">Đặt thẻ CCCD nằm gọn trong khung</span>
+                        </div>
+                    </div>
+                </div>
+                <div class="flex items-center gap-3 mt-4">
+                    <button id="capturePhotoBtn" class="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-medium text-sm rounded-xl shadow-sm flex items-center gap-2 transition">
+                        <span class="w-3 h-3 rounded-full bg-white animate-pulse"></span>
+                        Chụp & Thêm vào danh sách
+                    </button>
+                    <button id="closeCameraBtn" class="px-4 py-2.5 bg-slate-200 hover:bg-slate-300 text-slate-700 font-medium text-sm rounded-xl transition">
+                        Đóng Camera
+                    </button>
+                </div>
+            </div>
+        </section>
+
+        <!-- Danh sách hàng đợi xử lý hàng loạt (Chỉ hiện khi có ảnh) -->
+        <section id="batchQueueSection" class="hidden bg-white p-4 rounded-2xl shadow-sm border border-slate-200 flex-col gap-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                    <h2 class="text-sm font-semibold text-slate-800">Danh sách ảnh đã tải (<span id="batchCountText">0</span>)</h2>
+                    <span class="text-xs text-slate-500 hidden sm:inline">• Nhấn vào từng ảnh để tinh chỉnh 4 góc</span>
+                </div>
+                <div class="flex items-center gap-2">
+                    <button id="clearBatchBtn" class="px-3 py-1.5 bg-slate-100 hover:bg-red-50 text-slate-600 hover:text-red-600 text-xs font-medium rounded-lg border border-slate-200 transition">
+                        Xóa tất cả
+                    </button>
+                    <button id="downloadAllZipBtn" class="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium rounded-lg shadow-sm flex items-center gap-1.5 transition">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                        </svg>
+                        <span>Tải tất cả (.ZIP)</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Thanh cuộn ngang chứa các thẻ ảnh thu nhỏ -->
+            <div id="batchThumbnails" class="flex items-center gap-3 overflow-x-auto pb-1 pt-1"></div>
+        </section>
+
+        <!-- Khu vực làm việc chính: Chỉnh 4 góc & Xem kết quả nắn phẳng -->
+        <div id="workspaceGrid" class="hidden grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+
+            <!-- Cột trái (7 phần): Trình chỉnh sửa 4 góc -->
+            <section class="lg:col-span-7 bg-white p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200 flex flex-col gap-4">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                        <h2 class="text-base font-semibold text-slate-800">2. Tinh chỉnh 4 góc thẻ</h2>
+                        <p id="detectionHint" class="text-xs text-slate-500">Kéo thả 4 chấm tròn xanh vào đúng 4 góc của thẻ CCCD.</p>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <button id="reDetectAiBtn" class="text-xs font-medium text-indigo-700 hover:text-indigo-900 bg-indigo-50 hover:bg-indigo-100 px-3 py-1.5 rounded-lg border border-indigo-200 transition flex items-center gap-1">
+                            <span>AI Nhận diện lại</span>
+                        </button>
+                        <button id="rotateSourceBtn" class="text-xs font-medium text-slate-700 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-lg border border-slate-200 transition flex items-center gap-1">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                            </svg>
+                            <span>Xoay ảnh gốc 90°</span>
+                        </button>
+                        <button id="resetCornersBtn" class="text-xs font-medium text-blue-600 hover:text-blue-800 bg-blue-50 hover:bg-blue-100 px-3 py-1.5 rounded-lg transition">
+                            Khung mặc định
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Khung chứa Canvas tương tác và Kính lúp -->
+                <div id="canvasWrapper" class="relative w-full bg-slate-900 rounded-xl overflow-hidden flex items-center justify-center min-h-[300px]">
+                    <canvas id="editorCanvas" class="max-w-full block"></canvas>
+                    <!-- Kính lúp phóng đại góc khi đang kéo -->
+                    <canvas id="magnifier" width="120" height="120" class="hidden absolute top-3 right-3 rounded-full border-2 border-white bg-slate-900 z-20"></canvas>
+                </div>
+            </section>
+
+            <!-- Cột phải (5 phần): Xem kết quả đã nắn phẳng & Tải về -->
+            <section class="lg:col-span-5 bg-white p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200 flex flex-col gap-4">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                        <h2 class="text-base font-semibold text-slate-800">3. Kết quả chuẩn ID-1</h2>
+                        <p class="text-xs text-slate-500">Tỉ lệ 1,586 : 1 (1000 × 630 px)</p>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <label class="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-medium rounded-lg border border-amber-200 cursor-pointer select-none transition" title="Tự động cân bằng sáng CLAHE và làm sắc nét chữ trên thẻ">
+                            <input type="checkbox" id="enhanceToggle" checked class="rounded text-amber-600 focus:ring-amber-500">
+                            <span>Cân bằng sáng & Làm nét</span>
+                        </label>
+                        <button id="rotateResultBtn" class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium rounded-lg border border-slate-200 transition">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                            </svg>
+                            <span>Xoay 90°</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Khung hiển thị ảnh CCCD đã nắn phẳng -->
+                <div class="w-full bg-slate-100 rounded-xl p-3 border border-slate-200 flex items-center justify-center">
+                    <canvas id="resultCanvas" class="max-w-full max-h-[320px] rounded-lg shadow-sm bg-white"></canvas>
+                </div>
+
+                <!-- Các nút tải ảnh kết quả -->
+                <div class="grid grid-cols-2 gap-3 pt-1">
+                    <button id="downloadJpgBtn" class="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white text-sm font-medium rounded-xl shadow-sm transition">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                        </svg>
+                        <span>Tải JPG (Nét cao)</span>
+                    </button>
+                    <button id="downloadPngBtn" class="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-slate-800 hover:bg-slate-900 active:bg-black text-white text-sm font-medium rounded-xl shadow-sm transition">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                        </svg>
+                        <span>Tải PNG (Gốc)</span>
+                    </button>
+                </div>
+            </section>
+        </div>
+
+        <!-- Trạng thái chờ khi chưa có ảnh -->
+        <div id="emptyState" class="bg-white border-2 border-dashed border-slate-200 rounded-2xl p-10 text-center flex flex-col items-center justify-center gap-3">
+            <div class="w-14 h-14 rounded-full bg-blue-50 text-blue-500 flex items-center justify-center">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-7 w-7" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                </svg>
+            </div>
+            <h3 class="text-base font-semibold text-slate-700">Chưa có ảnh thẻ CCCD nào được chọn</h3>
+            <p class="text-sm text-slate-500 max-w-md">Hãy nhấn <strong>"Tải ảnh lên"</strong> từ thiết bị hoặc mở <strong>"Chụp Camera"</strong> ở phía trên để AI tự động nhận diện và nắn phẳng thẻ.</p>
+        </div>
+
+    </main>
+
+    <!-- Chân trang -->
+    <footer class="bg-white border-t border-slate-200 py-4 text-center text-xs text-slate-400">
+        Toàn bộ quá trình suy luận AI (ONNX Runtime Web) và nắn phẳng ảnh (OpenCV.js) diễn ra cục bộ trên trình duyệt. Ảnh không bao giờ rời khỏi thiết bị của bạn.
+    </footer>
+
+    <!-- Canvas ẩn dùng để lưu trữ ảnh gốc độ phân giải đầy đủ -->
+    <canvas id="sourceHiddenCanvas" class="hidden"></canvas>
+
+    <!-- LOGIC XỬ LÝ ỨNG DỤNG -->
+    <script>
+        /**
+         * CẤU HÌNH HẰNG SỐ & BIẾN TOÀN CỤC
+         * Đường dẫn mô hình AI DocAligner trên Hugging Face
+         */
+        const MODEL_PATH = 'https://huggingface.co/Loliyukie/cccd-scanner-model/resolve/main/fastvit_sa24_h_e_bifpn_256_fp32.onnx';
+        const STORAGE_MODEL_URL_KEY = 'cccd_custom_onnx_model_url';
+        const MODEL_INPUT_SIZE = 256; // Kích thước đầu vào H=256, W=256
+        const CARD_WIDTH = 1000;      // Chuẩn ID-1 tỉ lệ 1.586 : 1
+        const CARD_HEIGHT = 630;
+
+        let ortSession = null;        // Phiên chạy mô hình ONNX Runtime
+        let isOnnxReady = false;
+        let isCvReady = false;
+
+        let batchItems = [];
+        let activeItemIndex = -1;
+        let corners = [];             // 4 điểm góc theo thứ tự: [Trên-Trái, Trên-Phải, Dưới-Phải, Dưới-Trái]
+        let draggingIndex = -1;
+        let displayScale = 1;
+        let rotationAngle = 0;
+        let cameraStream = null;
+
+        // Tham chiếu phần tử DOM
+        const onnxStatusBadge = document.getElementById('onnxStatusBadge');
+        const onnxStatusSpinner = document.getElementById('onnxStatusSpinner');
+        const onnxStatusText = document.getElementById('onnxStatusText');
+        const onnxErrorBanner = document.getElementById('onnxErrorBanner');
+        const onnxErrorDetail = document.getElementById('onnxErrorDetail');
+        const onnxUrlInput = document.getElementById('onnxUrlInput');
+        const loadOnnxUrlBtn = document.getElementById('loadOnnxUrlBtn');
+        const retryOnnxBtn = document.getElementById('retryOnnxBtn');
+        const onnxFileInput = document.getElementById('onnxFileInput');
+
+        const cvStatusBadge = document.getElementById('cvStatusBadge');
+        const cvStatusSpinner = document.getElementById('cvStatusSpinner');
+        const cvStatusText = document.getElementById('cvStatusText');
+        const toastContainer = document.getElementById('toastContainer');
+
+        const fileInput = document.getElementById('fileInput');
+        const uploadBtnLabel = document.getElementById('uploadBtnLabel');
+        const openCameraBtn = document.getElementById('openCameraBtn');
+        const cameraContainer = document.getElementById('cameraContainer');
+        const cameraVideo = document.getElementById('cameraVideo');
+        const capturePhotoBtn = document.getElementById('capturePhotoBtn');
+        const closeCameraBtn = document.getElementById('closeCameraBtn');
+
+        const batchQueueSection = document.getElementById('batchQueueSection');
+        const batchCountText = document.getElementById('batchCountText');
+        const batchThumbnails = document.getElementById('batchThumbnails');
+        const clearBatchBtn = document.getElementById('clearBatchBtn');
+        const downloadAllZipBtn = document.getElementById('downloadAllZipBtn');
+
+        const workspaceGrid = document.getElementById('workspaceGrid');
+        const emptyState = document.getElementById('emptyState');
+        const detectionHint = document.getElementById('detectionHint');
+
+        const sourceHiddenCanvas = document.getElementById('sourceHiddenCanvas');
+        const sourceHiddenCtx = sourceHiddenCanvas.getContext('2d');
+        const editorCanvas = document.getElementById('editorCanvas');
+        const editorCtx = editorCanvas.getContext('2d');
+        const magnifier = document.getElementById('magnifier');
+        const magCtx = magnifier.getContext('2d');
+        const resultCanvas = document.getElementById('resultCanvas');
+
+        const reDetectAiBtn = document.getElementById('reDetectAiBtn');
+        const rotateSourceBtn = document.getElementById('rotateSourceBtn');
+        const resetCornersBtn = document.getElementById('resetCornersBtn');
+        const enhanceToggle = document.getElementById('enhanceToggle');
+        const rotateResultBtn = document.getElementById('rotateResultBtn');
+        const downloadJpgBtn = document.getElementById('downloadJpgBtn');
+        const downloadPngBtn = document.getElementById('downloadPngBtn');
+
+        /**
+         * HỆ THỐNG THÔNG BÁO TOAST (KHÔNG DÙNG ALERT)
+         */
+        function showToast(message, type = 'info') {
+            const toast = document.createElement('div');
+            const colors = {
+                info: 'bg-slate-800 text-white border-slate-700',
+                success: 'bg-emerald-600 text-white border-emerald-500',
+                warning: 'bg-amber-600 text-white border-amber-500',
+                error: 'bg-red-600 text-white border-red-500'
+            };
+            toast.className = `px-4 py-3 rounded-xl shadow-lg border text-xs sm:text-sm font-medium transition-all duration-300 transform translate-y-2 opacity-0 ${colors[type] || colors.info}`;
+            toast.textContent = message;
+            toastContainer.appendChild(toast);
+
+            requestAnimationFrame(() => {
+                toast.classList.remove('translate-y-2', 'opacity-0');
+            });
+
+            setTimeout(() => {
+                toast.classList.add('opacity-0', 'translate-y-2');
+                setTimeout(() => toast.remove(), 300);
+            }, 3500);
+        }
+
+        /**
+         * 1. NẠP MÔ HÌNH ONNX (docaligner-lcnet100.onnx) QUA URL HOẶC FILE CỤC BỘ
+         */
+        function setOnnxReadyState(sourceLabel = 'fastvit_sa24_h_e_bifpn_256') {
+            isOnnxReady = true;
+            onnxErrorBanner.classList.add('hidden');
+            onnxStatusBadge.className = 'flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200';
+            onnxStatusSpinner.className = 'w-2.5 h-2.5 rounded-full bg-emerald-500';
+            onnxStatusText.textContent = `AI ONNX sẵn sàng (${sourceLabel})`;
+        }
+
+        function setOnnxErrorState(errMsg) {
+            isOnnxReady = false;
+            ortSession = null;
+            onnxStatusBadge.className = 'flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium bg-red-50 text-red-700 border border-red-200';
+            onnxStatusSpinner.className = 'w-2.5 h-2.5 rounded-full bg-red-500';
+            onnxStatusText.textContent = 'Chưa nạp được mô hình ONNX';
+            onnxErrorBanner.classList.remove('hidden');
+            if (errMsg) {
+                onnxErrorDetail.innerHTML = `${errMsg} Bạn có thể dán <strong>link URL trực tiếp</strong> (Hugging Face / GitHub jsDelivr) hoặc <strong>chọn file .onnx từ máy</strong> bên dưới:`;
+            }
+        }
+
+        async function loadOnnxModelFromSource(modelSource, label = 'fastvit_sa24_h_e_bifpn_256') {
+            onnxStatusBadge.className = 'flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200';
+            onnxStatusSpinner.className = 'w-2.5 h-2.5 rounded-full bg-amber-500 animate-ping';
+            onnxStatusText.textContent = 'Đang khởi tạo mô hình AI ONNX...';
+
+            try {
+                if (typeof ort === 'undefined') {
+                    throw new Error('Thư viện ONNX Runtime Web (ort.min.js) chưa được tải.');
+                }
+
+                ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.19.2/dist/';
+
+                ortSession = await ort.InferenceSession.create(modelSource, {
+                    executionProviders: ['wasm'],
+                    graphOptimizationLevel: 'all'
+                });
+
+                console.log('[ONNX] Đã nạp mô hình thành công:', label);
+                console.log('[ONNX] Input names:', ortSession.inputNames, '| Output names:', ortSession.outputNames);
+
+                setOnnxReadyState(label);
+                showToast(`Đã nạp mô hình AI (${label}) thành công!`, 'success');
+                return true;
+            } catch (err) {
+                console.error('[ONNX] Lỗi khi khởi tạo InferenceSession:', err);
+                setOnnxErrorState(`Lỗi khởi tạo mô hình: ${err.message}.`);
+                return false;
+            }
+        }
+
+        async function fetchAndLoadModelFromUrl(targetUrl, label = 'URL') {
+            onnxStatusBadge.className = 'flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200';
+            onnxStatusSpinner.className = 'w-2.5 h-2.5 rounded-full bg-amber-500 animate-ping';
+            onnxStatusText.textContent = 'Đang tải mô hình AI từ URL...';
+
+            const response = await fetch(targetUrl);
+            if (!response.ok) {
+                throw new Error(`HTTP ${response.status} - Không thể tải tệp mô hình từ URL.`);
+            }
+            const arrayBuffer = await response.arrayBuffer();
+            return await loadOnnxModelFromSource(new Uint8Array(arrayBuffer), label);
+        }
+
+        async function initAutoOnnxLoad() {
+            const savedUrl = localStorage.getItem(STORAGE_MODEL_URL_KEY);
+            if (savedUrl) {
+                onnxUrlInput.value = savedUrl;
+            }
+
+            // Ưu tiên 1: Nếu người dùng đã lưu URL trong localStorage hoặc cấu hình MODEL_PATH là URL đầy đủ (http/https)
+            const directRemoteUrl = savedUrl || (/^https?:\/\//i.test(MODEL_PATH) ? MODEL_PATH : null);
+            if (directRemoteUrl) {
+                try {
+                    console.log('[ONNX] Đang tải mô hình từ URL:', directRemoteUrl);
+                    await fetchAndLoadModelFromUrl(directRemoteUrl, 'FastViT-SA24 HuggingFace');
+                    return;
+                } catch (err) {
+                    console.error('[ONNX] Lỗi tải từ URL:', err);
+                    setOnnxErrorState(`Không thể tải mô hình từ URL (${err.message}).`);
+                    return;
+                }
+            }
+
+            // Ưu tiên 2: Nếu đường dẫn tương đối './docaligner-lcnet100.onnx', kiểm tra giao thức http/https
+            const protocol = window.location.protocol;
+            if (protocol !== 'http:' && protocol !== 'https:') {
+                console.warn(`[ONNX] Giao thức hiện tại là "${protocol}", bỏ qua fetch đường dẫn tương đối.`);
+                setOnnxErrorState(`Trang đang mở qua giao thức <code class="bg-red-100 px-1.5 py-0.5 rounded font-mono">${protocol}</code> nên không thể tự tải đường dẫn tương đối.`);
+                return;
+            }
+
+            try {
+                const resolvedUrl = new URL(MODEL_PATH, window.location.href).href;
+                console.log('[ONNX] Đang kiểm tra tệp mô hình tại:', resolvedUrl);
+                await fetchAndLoadModelFromUrl(resolvedUrl, 'docaligner-lcnet100.onnx');
+            } catch (err) {
+                console.error('[ONNX] Không thể tải tự động mô hình:', err);
+                setOnnxErrorState(`Không tìm thấy tệp <code class="bg-red-100 px-1.5 py-0.5 rounded font-mono">${MODEL_PATH}</code> cùng thư mục (${err.message}).`);
+            }
+        }
+
+        // Nạp từ URL người dùng dán vào và tự động lưu lại cho các lần mở trang sau
+        loadOnnxUrlBtn.addEventListener('click', async () => {
+            const url = onnxUrlInput.value.trim();
+            if (!url || !/^https?:\/\//i.test(url)) {
+                showToast('Vui lòng nhập đường dẫn URL hợp lệ (bắt đầu bằng http:// hoặc https://).', 'warning');
+                return;
+            }
+            try {
+                const ok = await fetchAndLoadModelFromUrl(url, 'Cloud URL');
+                if (ok) {
+                    localStorage.setItem(STORAGE_MODEL_URL_KEY, url);
+                }
+            } catch (err) {
+                console.error('[ONNX] Lỗi nạp URL:', err);
+                setOnnxErrorState(`Không thể tải mô hình từ link đã nhập (${err.message}). Hãy kiểm tra lại quyền truy cập Public hoặc CORS.`);
+            }
+        });
+
+        // Cho phép người dùng chọn trực tiếp file .onnx từ ổ cứng
+        onnxFileInput.addEventListener('change', async (e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            try {
+                const buffer = await file.arrayBuffer();
+                await loadOnnxModelFromSource(new Uint8Array(buffer), file.name);
+            } catch (err) {
+                console.error('[ONNX] Lỗi đọc file .onnx từ máy:', err);
+                showToast('Không thể đọc tệp ONNX đã chọn.', 'error');
+            }
+            onnxFileInput.value = '';
+        });
+
+        retryOnnxBtn.addEventListener('click', () => {
+            localStorage.removeItem(STORAGE_MODEL_URL_KEY);
+            onnxUrlInput.value = '';
+            initAutoOnnxLoad();
+        });
+
+        // Bắt đầu nạp model ONNX
+        initAutoOnnxLoad();
+
+        /**
+         * 2. TẢI OPENCV.JS ĐA CDN TỰ ĐỘNG CHUYỂN ĐỔI KHI LỖI
+         */
+        const OPENCV_CDNS = [
+            'https://cdn.jsdelivr.net/npm/@techstark/opencv-js@4.9.0-release.2/dist/opencv.js',
+            'https://cdnjs.cloudflare.com/ajax/libs/opencv.js/4.8.0/opencv.js',
+            'https://docs.opencv.org/4.8.0/opencv.js'
+        ];
+
+        function markOpenCvReady() {
+            if (isCvReady) return;
+            isCvReady = true;
+            console.log('[OpenCV] OpenCV.js WebAssembly đã sẵn sàng.');
+
+            cvStatusBadge.className = 'flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200';
+            cvStatusSpinner.className = 'w-2.5 h-2.5 rounded-full bg-emerald-500';
+            cvStatusText.textContent = 'OpenCV.js sẵn sàng';
+
+            fileInput.disabled = false;
+            uploadBtnLabel.classList.remove('opacity-50', 'pointer-events-none');
+            openCameraBtn.disabled = false;
+            openCameraBtn.classList.remove('opacity-50', 'pointer-events-none');
+        }
+
+        function loadOpenCvWithFallback(cdnIndex = 0) {
+            if (cdnIndex >= OPENCV_CDNS.length) {
+                cvStatusBadge.className = 'flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium bg-red-50 text-red-700 border border-red-200';
+                cvStatusSpinner.className = 'w-2.5 h-2.5 rounded-full bg-red-500';
+                cvStatusText.textContent = 'Lỗi tải OpenCV.js';
+                showToast('Không thể tải OpenCV.js từ tất cả máy chủ CDN.', 'error');
+                return;
+            }
+
+            const url = OPENCV_CDNS[cdnIndex];
+            cvStatusText.textContent = cdnIndex === 0
+                ? 'Đang tải OpenCV.js...'
+                : `Đang thử CDN dự phòng (${cdnIndex + 1}/${OPENCV_CDNS.length})...`;
+
+            window.Module = {
+                onRuntimeInitialized() {
+                    markOpenCvReady();
+                }
+            };
+
+            const script = document.createElement('script');
+            script.src = url;
+            script.async = true;
+
+            script.onload = () => {
+                const checkTimer = setInterval(() => {
+                    if (typeof cv !== 'undefined' && cv.Mat) {
+                        clearInterval(checkTimer);
+                        markOpenCvReady();
+                    }
+                }, 150);
+            };
+
+            script.onerror = () => {
+                console.warn('[OpenCV] Thất bại khi tải từ:', url);
+                script.remove();
+                loadOpenCvWithFallback(cdnIndex + 1);
+            };
+
+            document.body.appendChild(script);
+        }
+
+        loadOpenCvWithFallback(0);
+
+        /**
+         * 3. TIỀN XỬ LÝ & SUY LUẬN AI VỚI DOCALIGNER-LCNET100.ONNX
+         * - Resize ảnh về 256 x 256 (H=256, W=256), giữ hệ màu RGB
+         * - Chuẩn hóa giá trị pixel về [0.0, 1.0] (chia 255.0)
+         * - Định dạng Tensor NCHW [1, 3, 256, 256] kiểu float32
+         * - Hậu xử lý 4 kênh heatmap [1, 4, H_out, W_out] bằng argmax và quy đổi về (origW, origH)
+         */
+        async function detectCardCornersWithOnnx(targetCanvas) {
+            const origW = targetCanvas.width;
+            const origH = targetCanvas.height;
+
+            if (!isOnnxReady || !ortSession) {
+                console.warn('[ONNX] Model chưa sẵn sàng, sử dụng khung chữ nhật mặc định.');
+                return { corners: getDefaultCorners(origW, origH), autoDetected: false };
+            }
+
+            try {
+                // Bước 1: Vẽ ảnh gốc lên canvas kích thước 256 x 256
+                const inputCanvas = document.createElement('canvas');
+                inputCanvas.width = MODEL_INPUT_SIZE;
+                inputCanvas.height = MODEL_INPUT_SIZE;
+                const ctx = inputCanvas.getContext('2d');
+                ctx.drawImage(targetCanvas, 0, 0, MODEL_INPUT_SIZE, MODEL_INPUT_SIZE);
+
+                const imageData = ctx.getImageData(0, 0, MODEL_INPUT_SIZE, MODEL_INPUT_SIZE).data;
+
+                // Bước 2: Chuyển đổi RGBA sang Float32Array định dạng NCHW [1, 3, 256, 256] chuẩn hóa [0.0, 1.0]
+                const area = MODEL_INPUT_SIZE * MODEL_INPUT_SIZE;
+                const float32Data = new Float32Array(1 * 3 * area);
+
+                for (let i = 0; i < area; i++) {
+                    const rgbaIdx = i * 4;
+                    float32Data[i] = imageData[rgbaIdx] / 255.0;               // Kênh R (0)
+                    float32Data[area + i] = imageData[rgbaIdx + 1] / 255.0;    // Kênh G (1)
+                    float32Data[2 * area + i] = imageData[rgbaIdx + 2] / 255.0;// Kênh B (2)
+                }
+
+                const inputName = ortSession.inputNames[0] || 'img';
+                const inputTensor = new ort.Tensor('float32', float32Data, [1, 3, MODEL_INPUT_SIZE, MODEL_INPUT_SIZE]);
+
+                // Bước 3: Chạy suy luận mô hình
+                const feeds = { [inputName]: inputTensor };
+                const results = await ortSession.run(feeds);
+
+                const outputName = ortSession.outputNames[0];
+                const outputTensor = results[outputName];
+                const dims = outputTensor.dims; // Thường là [1, 4, 128, 128] hoặc [1, 4, 64, 64]
+                const heatmapData = outputTensor.data;
+
+                const numChannels = dims[1]; // 4 kênh heatmap cho 4 góc
+                const hOut = dims[2];
+                const wOut = dims[3];
+                const channelSize = hOut * wOut;
+
+                console.log(`[ONNX] Suy luận hoàn tất. Output dims: [${dims.join(', ')}]`);
+
+                if (numChannels < 4) {
+                    throw new Error(`Số kênh heatmap đầu ra không hợp lệ (${numChannels})`);
+                }
+
+                // Bước 4: Tìm vị trí có giá trị lớn nhất (argmax) trên từng kênh trong 4 kênh
+                const detectedPoints = [];
+                let maxConfidenceSum = 0;
+
+                for (let c = 0; c < 4; c++) {
+                    const offset = c * channelSize;
+                    let maxVal = -Infinity;
+                    let maxIdx = 0;
+
+                    for (let idx = 0; idx < channelSize; idx++) {
+                        const val = heatmapData[offset + idx];
+                        if (val > maxVal) {
+                            maxVal = val;
+                            maxIdx = idx;
+                        }
+                    }
+
+                    maxConfidenceSum += maxVal;
+                    const yOut = Math.floor(maxIdx / wOut);
+                    const xOut = maxIdx % wOut;
+
+                    // Quy đổi tọa độ (+0.5 để lấy tâm ô lưới heatmap) ngược về kích thước ảnh gốc
+                    const origX = Math.max(0, Math.min(origW, ((xOut + 0.5) / wOut) * origW));
+                    const origY = Math.max(0, Math.min(origH, ((yOut + 0.5) / hOut) * origH));
+
+                    detectedPoints.push({ x: origX, y: origY });
+                }
+
+                console.log('[ONNX] Tọa độ 4 góc gốc dự đoán:', detectedPoints, '| Tổng đỉnh heatmap:', maxConfidenceSum.toFixed(3));
+
+                const quadArea = computePolygonArea(detectedPoints);
+                const imgArea = origW * origH;
+                if (quadArea < imgArea * 0.05) {
+                    console.warn('[ONNX] Diện tích vùng dự đoán quá nhỏ, chuyển sang khung mặc định.');
+                    return { corners: getDefaultCorners(origW, origH), autoDetected: false };
+                }
+
+                const orientedPoints = normalizeAndOrientCorners(detectedPoints);
+                return { corners: orientedPoints, autoDetected: true };
+
+            } catch (err) {
+                console.error('[ONNX] Lỗi khi suy luận ảnh:', err);
+                return { corners: getDefaultCorners(origW, origH), autoDetected: false };
+            }
+        }
+
+        function computePolygonArea(pts) {
+            let area = 0;
+            for (let i = 0; i < pts.length; i++) {
+                const j = (i + 1) % pts.length;
+                area += pts[i].x * pts[j].y;
+                area -= pts[j].x * pts[i].y;
+            }
+            return Math.abs(area) / 2;
+        }
+
+        function getDefaultCorners(w, h) {
+            let rectW = w * 0.82;
+            let rectH = rectW / 1.586;
+
+            if (rectH > h * 0.78) {
+                rectH = h * 0.78;
+                rectW = rectH * 1.586;
+            }
+
+            const startX = (w - rectW) / 2;
+            const startY = (h - rectH) / 2;
+
+            return [
+                { x: startX, y: startY },
+                { x: startX + rectW, y: startY },
+                { x: startX + rectW, y: startY + rectH },
+                { x: startX, y: startY + rectH }
+            ];
+        }
+
+        function normalizeAndOrientCorners(pts) {
+            const cx = pts.reduce((sum, p) => sum + p.x, 0) / 4;
+            const cy = pts.reduce((sum, p) => sum + p.y, 0) / 4;
+
+            const sortedByAngle = [...pts].sort((a, b) => {
+                return Math.atan2(a.y - cy, a.x - cx) - Math.atan2(b.y - cy, b.x - cx);
+            });
+
+            let tlIdx = 0;
+            let minSum = Infinity;
+            sortedByAngle.forEach((p, idx) => {
+                if (p.x + p.y < minSum) {
+                    minSum = p.x + p.y;
+                    tlIdx = idx;
+                }
+            });
+
+            const ordered = [
+                sortedByAngle[tlIdx],
+                sortedByAngle[(tlIdx + 1) % 4],
+                sortedByAngle[(tlIdx + 2) % 4],
+                sortedByAngle[(tlIdx + 3) % 4]
+            ];
+
+            const widthTop = Math.hypot(ordered[1].x - ordered[0].x, ordered[1].y - ordered[0].y);
+            const widthBot = Math.hypot(ordered[2].x - ordered[3].x, ordered[2].y - ordered[3].y);
+            const heightLeft = Math.hypot(ordered[3].x - ordered[0].x, ordered[3].y - ordered[0].y);
+            const heightRight = Math.hypot(ordered[2].x - ordered[1].x, ordered[2].y - ordered[1].y);
+
+            const avgWidth = (widthTop + widthBot) / 2;
+            const avgHeight = (heightLeft + heightRight) / 2;
+
+            if (avgHeight > avgWidth) {
+                return [ordered[3], ordered[0], ordered[1], ordered[2]];
+            }
+
+            return ordered;
+        }
+
+        /**
+         * 4. QUẢN LÝ HÀNG ĐỢI XỬ LÝ ẢNH HÀNG LOẠT & CAMERA
+         */
+        function createNormalizedSourceCanvas(imgElement) {
+            const MAX_SRC_DIM = 1800;
+            let w = imgElement.naturalWidth || imgElement.videoWidth || imgElement.width;
+            let h = imgElement.naturalHeight || imgElement.videoHeight || imgElement.height;
+
+            if (Math.max(w, h) > MAX_SRC_DIM) {
+                const ratio = MAX_SRC_DIM / Math.max(w, h);
+                w = Math.round(w * ratio);
+                h = Math.round(h * ratio);
+            }
+
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            canvas.getContext('2d').drawImage(imgElement, 0, 0, w, h);
+            return canvas;
+        }
+
+        async function addSourceCanvasToBatch(sourceCanvas, baseName) {
+            const { corners: detectedCorners, autoDetected } = await detectCardCornersWithOnnx(sourceCanvas);
+            const item = {
+                id: Date.now() + Math.random(),
+                name: baseName.replace(/\.[^/.]+$/, '') || `CCCD_${batchItems.length + 1}`,
+                sourceCanvas,
+                corners: detectedCorners,
+                autoDetected,
+                rotationAngle: 0,
+                resultDataUrl: ''
+            };
+            item.resultDataUrl = renderWarpedDataUrl(item);
+            batchItems.push(item);
+            return batchItems.length - 1;
+        }
+
+        function renderBatchQueueUI() {
+            batchCountText.textContent = batchItems.length;
+
+            if (batchItems.length === 0) {
+                batchQueueSection.classList.add('hidden');
+                batchQueueSection.classList.remove('flex');
+                workspaceGrid.classList.add('hidden');
+                workspaceGrid.classList.remove('grid');
+                emptyState.classList.remove('hidden');
+                activeItemIndex = -1;
+                return;
+            }
+
+            emptyState.classList.add('hidden');
+            batchQueueSection.classList.remove('hidden');
+            batchQueueSection.classList.add('flex');
+            workspaceGrid.classList.remove('hidden');
+            workspaceGrid.classList.add('grid');
+
+            batchThumbnails.innerHTML = '';
+            batchItems.forEach((item, idx) => {
+                const isActive = idx === activeItemIndex;
+                const cardBtn = document.createElement('button');
+                cardBtn.type = 'button';
+                cardBtn.className = `relative shrink-0 group rounded-xl p-1.5 border-2 transition text-left bg-slate-50 ${
+                    isActive ? 'border-blue-600 ring-2 ring-blue-100 bg-blue-50/40' : 'border-slate-200 hover:border-slate-300'
+                }`;
+                cardBtn.onclick = () => selectBatchItem(idx);
+
+                const statusDotColor = item.autoDetected ? 'bg-emerald-500' : 'bg-amber-500';
+                const statusTitle = item.autoDetected ? 'AI nhận diện thành công' : 'Chưa có AI / Nên chỉnh tay';
+
+                cardBtn.innerHTML = `
+                    <div class="w-28 h-[70px] rounded-lg overflow-hidden bg-slate-200 relative">
+                        <img src="${item.resultDataUrl}" alt="${item.name}" class="w-full h-full object-contain">
+                        <span title="${statusTitle}" class="absolute top-1 right-1 w-2.5 h-2.5 rounded-full ${statusDotColor} ring-2 ring-white"></span>
+                    </div>
+                    <div class="mt-1 px-0.5 flex items-center justify-between gap-1 max-w-[112px]">
+                        <span class="text-[11px] font-medium text-slate-700 truncate">${idx + 1}. ${item.name}</span>
+                    </div>
+                `;
+                batchThumbnails.appendChild(cardBtn);
+            });
+        }
+
+        function selectBatchItem(index) {
+            if (index < 0 || index >= batchItems.length) return;
+            activeItemIndex = index;
+            const item = batchItems[index];
+
+            sourceHiddenCanvas.width = item.sourceCanvas.width;
+            sourceHiddenCanvas.height = item.sourceCanvas.height;
+            sourceHiddenCtx.drawImage(item.sourceCanvas, 0, 0);
+
+            corners = item.corners.map(p => ({ ...p }));
+            rotationAngle = item.rotationAngle;
+
+            detectionHint.innerHTML = item.autoDetected
+                ? '<span class="text-emerald-600 font-medium">✓ AI DocAligner đã định vị 4 góc thẻ.</span> Kéo chấm tròn nếu cần tinh chỉnh.'
+                : '<span class="text-amber-600 font-medium">! Đang dùng khung mặc định.</span> Hãy kéo 4 chấm tròn vào đúng 4 góc thẻ.';
+
+            renderBatchQueueUI();
+            resizeEditorCanvas();
+            warpAndRenderResult();
+        }
+
+        fileInput.addEventListener('change', async (e) => {
+            const files = Array.from(e.target.files || []);
+            if (files.length === 0) return;
+
+            showToast(`Đang chạy AI nhận diện ${files.length} ảnh...`, 'info');
+            let firstAddedIndex = -1;
+
+            for (const file of files) {
+                try {
+                    const dataUrl = await new Promise((resolve, reject) => {
+                        const reader = new FileReader();
+                        reader.onload = ev => resolve(ev.target.result);
+                        reader.onerror = reject;
+                        reader.readAsDataURL(file);
+                    });
+
+                    const img = await new Promise((resolve, reject) => {
+                        const image = new Image();
+                        image.onload = () => resolve(image);
+                        image.onerror = reject;
+                        image.src = dataUrl;
+                    });
+
+                    const srcCanvas = createNormalizedSourceCanvas(img);
+                    const idx = await addSourceCanvasToBatch(srcCanvas, file.name);
+                    if (firstAddedIndex === -1) firstAddedIndex = idx;
+                } catch (err) {
+                    console.error('Lỗi đọc file ảnh:', file.name, err);
+                }
+            }
+
+            fileInput.value = '';
+            if (firstAddedIndex !== -1) {
+                selectBatchItem(firstAddedIndex);
+                showToast(`Đã hoàn tất xử lý ${files.length} ảnh.`, 'success');
+            }
+        });
+
+        openCameraBtn.addEventListener('click', async () => {
+            try {
+                cameraStream = await navigator.mediaDevices.getUserMedia({
+                    video: {
+                        facingMode: { ideal: 'environment' },
+                        width: { ideal: 1920 },
+                        height: { ideal: 1080 }
+                    },
+                    audio: false
+                });
+                cameraVideo.srcObject = cameraStream;
+                cameraContainer.classList.remove('hidden');
+            } catch (err) {
+                console.error('Lỗi mở camera:', err);
+                showToast('Không thể truy cập Camera. Vui lòng cấp quyền hoặc dùng HTTPS.', 'error');
+            }
+        });
+
+        function stopCameraStream() {
+            if (cameraStream) {
+                cameraStream.getTracks().forEach(track => track.stop());
+                cameraStream = null;
+            }
+            cameraVideo.srcObject = null;
+            cameraContainer.classList.add('hidden');
+        }
+
+        closeCameraBtn.addEventListener('click', stopCameraStream);
+
+        capturePhotoBtn.addEventListener('click', async () => {
+            if (!cameraVideo.videoWidth) return;
+            const srcCanvas = createNormalizedSourceCanvas(cameraVideo);
+            const idx = await addSourceCanvasToBatch(srcCanvas, `Camera_${batchItems.length + 1}`);
+            selectBatchItem(idx);
+            showToast('Đã chụp và nhận diện góc thẻ!', 'success');
+        });
+
+        clearBatchBtn.addEventListener('click', () => {
+            batchItems = [];
+            renderBatchQueueUI();
+            showToast('Đã xóa toàn bộ danh sách ảnh.', 'info');
+        });
+
+        // Chạy lại AI nhận diện 4 góc cho ảnh hiện tại
+        reDetectAiBtn.addEventListener('click', async () => {
+            if (activeItemIndex === -1) return;
+            if (!isOnnxReady) {
+                showToast('Mô hình AI docaligner-lcnet100.onnx chưa được nạp.', 'warning');
+                return;
+            }
+            const item = batchItems[activeItemIndex];
+            const { corners: newCorners, autoDetected } = await detectCardCornersWithOnnx(item.sourceCanvas);
+            item.corners = newCorners;
+            item.autoDetected = autoDetected;
+            selectBatchItem(activeItemIndex);
+            showToast('Đã chạy lại AI nhận diện 4 góc.', 'success');
+        });
+
+        // Xoay ảnh gốc 90 độ theo chiều kim đồng hồ và chạy lại AI
+        rotateSourceBtn.addEventListener('click', async () => {
+            if (activeItemIndex === -1) return;
+            const item = batchItems[activeItemIndex];
+            const oldW = item.sourceCanvas.width;
+            const oldH = item.sourceCanvas.height;
+
+            const rotatedCanvas = document.createElement('canvas');
+            rotatedCanvas.width = oldH;
+            rotatedCanvas.height = oldW;
+            const rCtx = rotatedCanvas.getContext('2d');
+            rCtx.translate(oldH / 2, oldW / 2);
+            rCtx.rotate(Math.PI / 2);
+            rCtx.drawImage(item.sourceCanvas, -oldW / 2, -oldH / 2);
+
+            item.sourceCanvas = rotatedCanvas;
+            const { corners: newCorners, autoDetected } = await detectCardCornersWithOnnx(rotatedCanvas);
+            item.corners = newCorners;
+            item.autoDetected = autoDetected;
+            item.rotationAngle = 0;
+
+            selectBatchItem(activeItemIndex);
+            showToast('Đã xoay ảnh gốc 90° và cập nhật góc.', 'info');
+        });
+
+        // Đặt lại 4 góc về khung chữ nhật mặc định ở giữa ảnh
+        resetCornersBtn.addEventListener('click', () => {
+            if (activeItemIndex === -1) return;
+            corners = getDefaultCorners(sourceHiddenCanvas.width, sourceHiddenCanvas.height);
+            drawEditorOverlay();
+            warpAndRenderResult();
+            showToast('Đã đặt lại khung 4 góc mặc định.', 'info');
+        });
+
+        /**
+         * 5. HIỂN THỊ LỚP PHỦ (OVERLAY) & TƯƠNG TÁC KÉO THẢ 4 ĐIỂM + KÍNH LÚP
+         */
+        function resizeEditorCanvas() {
+            if (sourceHiddenCanvas.width === 0) return;
+            const wrapper = document.getElementById('canvasWrapper');
+            const maxWidth = wrapper.clientWidth || 600;
+            displayScale = maxWidth / sourceHiddenCanvas.width;
+
+            editorCanvas.width = sourceHiddenCanvas.width * displayScale;
+            editorCanvas.height = sourceHiddenCanvas.height * displayScale;
+
+            drawEditorOverlay();
+        }
+
+        window.addEventListener('resize', () => {
+            if (!workspaceGrid.classList.contains('hidden')) {
+                resizeEditorCanvas();
+            }
+        });
+
+        function drawEditorOverlay() {
+            const cw = editorCanvas.width;
+            const ch = editorCanvas.height;
+
+            editorCtx.clearRect(0, 0, cw, ch);
+            editorCtx.drawImage(sourceHiddenCanvas, 0, 0, cw, ch);
+
+            if (corners.length !== 4) return;
+
+            const pts = corners.map(p => ({
+                x: p.x * displayScale,
+                y: p.y * displayScale
+            }));
+
+            // Làm tối vùng nằm ngoài khung thẻ
+            editorCtx.save();
+            editorCtx.fillStyle = 'rgba(15, 23, 42, 0.45)';
+            editorCtx.beginPath();
+            editorCtx.rect(0, 0, cw, ch);
+            editorCtx.moveTo(pts[0].x, pts[0].y);
+            editorCtx.lineTo(pts[3].x, pts[3].y);
+            editorCtx.lineTo(pts[2].x, pts[2].y);
+            editorCtx.lineTo(pts[1].x, pts[1].y);
+            editorCtx.closePath();
+            editorCtx.fill();
+            editorCtx.restore();
+
+            // Vẽ đường viền nối 4 điểm neo
+            editorCtx.save();
+            editorCtx.strokeStyle = '#38bdf8';
+            editorCtx.lineWidth = 2.5;
+            editorCtx.beginPath();
+            editorCtx.moveTo(pts[0].x, pts[0].y);
+            for (let i = 1; i < 4; i++) {
+                editorCtx.lineTo(pts[i].x, pts[i].y);
+            }
+            editorCtx.closePath();
+            editorCtx.stroke();
+
+            // Lưới chia 3 hỗ trợ căn thẳng hàng chữ
+            editorCtx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+            editorCtx.lineWidth = 1;
+            for (let t of [1/3, 2/3]) {
+                editorCtx.beginPath();
+                editorCtx.moveTo(pts[0].x + (pts[3].x - pts[0].x) * t, pts[0].y + (pts[3].y - pts[0].y) * t);
+                editorCtx.lineTo(pts[1].x + (pts[2].x - pts[1].x) * t, pts[1].y + (pts[2].y - pts[1].y) * t);
+                editorCtx.stroke();
+            }
+            editorCtx.restore();
+
+            // Vẽ 4 chấm tròn neo tại 4 góc
+            const labels = ['1', '2', '3', '4'];
+            pts.forEach((p, idx) => {
+                const isDragging = idx === draggingIndex;
+                const radius = isDragging ? 14 : 11;
+
+                editorCtx.save();
+                editorCtx.beginPath();
+                editorCtx.arc(p.x, p.y, radius + 4, 0, Math.PI * 2);
+                editorCtx.fillStyle = isDragging ? 'rgba(59, 130, 246, 0.45)' : 'rgba(56, 189, 248, 0.25)';
+                editorCtx.fill();
+
+                editorCtx.beginPath();
+                editorCtx.arc(p.x, p.y, radius, 0, Math.PI * 2);
+                editorCtx.fillStyle = isDragging ? '#2563eb' : '#0284c7';
+                editorCtx.fill();
+                editorCtx.lineWidth = 2.5;
+                editorCtx.strokeStyle = '#ffffff';
+                editorCtx.stroke();
+
+                editorCtx.fillStyle = '#ffffff';
+                editorCtx.font = 'bold 10px Inter, sans-serif';
+                editorCtx.textAlign = 'center';
+                editorCtx.textBaseline = 'middle';
+                editorCtx.fillText(labels[idx], p.x, p.y);
+                editorCtx.restore();
+            });
+        }
+
+        function updateMagnifier(sourceX, sourceY) {
+            magnifier.classList.remove('hidden');
+            const magSize = magnifier.width;
+            const zoom = 2.2;
+            const sampleSize = magSize / zoom;
+
+            magCtx.clearRect(0, 0, magSize, magSize);
+            magCtx.fillStyle = '#0f172a';
+            magCtx.fillRect(0, 0, magSize, magSize);
+
+            magCtx.drawImage(
+                sourceHiddenCanvas,
+                sourceX - sampleSize / 2,
+                sourceY - sampleSize / 2,
+                sampleSize,
+                sampleSize,
+                0,
+                0,
+                magSize,
+                magSize
+            );
+
+            const center = magSize / 2;
+            magCtx.strokeStyle = '#ef4444';
+            magCtx.lineWidth = 1.5;
+            magCtx.beginPath();
+            magCtx.moveTo(center - 14, center);
+            magCtx.lineTo(center + 14, center);
+            magCtx.moveTo(center, center - 14);
+            magCtx.lineTo(center, center + 14);
+            magCtx.stroke();
+
+            magCtx.beginPath();
+            magCtx.arc(center, center, 3, 0, Math.PI * 2);
+            magCtx.fillStyle = '#ef4444';
+            magCtx.fill();
+        }
+
+        function getPointerPos(evt) {
+            const rect = editorCanvas.getBoundingClientRect();
+            const clientX = evt.touches ? evt.touches[0].clientX : evt.clientX;
+            const clientY = evt.touches ? evt.touches[0].clientY : evt.clientY;
+
+            const scaleX = editorCanvas.width / rect.width;
+            const scaleY = editorCanvas.height / rect.height;
+
+            return {
+                x: (clientX - rect.left) * scaleX,
+                y: (clientY - rect.top) * scaleY
+            };
+        }
+
+        function handlePointerDown(evt) {
+            if (corners.length !== 4) return;
+            const pos = getPointerPos(evt);
+
+            let minDist = 36;
+            let foundIdx = -1;
+
+            corners.forEach((p, idx) => {
+                const dx = p.x * displayScale - pos.x;
+                const dy = p.y * displayScale - pos.y;
+                const dist = Math.hypot(dx, dy);
+                if (dist < minDist) {
+                    minDist = dist;
+                    foundIdx = idx;
+                }
+            });
+
+            if (foundIdx !== -1) {
+                if (evt.cancelable) evt.preventDefault();
+                draggingIndex = foundIdx;
+                drawEditorOverlay();
+                updateMagnifier(corners[draggingIndex].x, corners[draggingIndex].y);
+            }
+        }
+
+        function handlePointerMove(evt) {
+            if (draggingIndex === -1) return;
+            if (evt.cancelable) evt.preventDefault();
+
+            const pos = getPointerPos(evt);
+            const rawX = Math.max(0, Math.min(sourceHiddenCanvas.width, pos.x / displayScale));
+            const rawY = Math.max(0, Math.min(sourceHiddenCanvas.height, pos.y / displayScale));
+
+            corners[draggingIndex] = { x: rawX, y: rawY };
+
+            drawEditorOverlay();
+            updateMagnifier(rawX, rawY);
+            warpAndRenderResult();
+        }
+
+        function handlePointerUp() {
+            if (draggingIndex !== -1) {
+                draggingIndex = -1;
+                magnifier.classList.add('hidden');
+                drawEditorOverlay();
+                warpAndRenderResult();
+            }
+        }
+
+        editorCanvas.addEventListener('mousedown', handlePointerDown);
+        window.addEventListener('mousemove', handlePointerMove);
+        window.addEventListener('mouseup', handlePointerUp);
+
+        editorCanvas.addEventListener('touchstart', handlePointerDown, { passive: false });
+        window.addEventListener('touchmove', handlePointerMove, { passive: false });
+        window.addEventListener('touchend', handlePointerUp);
+
+        /**
+         * 6. NẮN PHẲNG PERSPECTIVE TRANSFORM THEO CHUẨN THẺ ID-1 (1000 x 630 px) BẰNG OPENCV.JS
+         */
+        function warpAndRenderResult() {
+            if (!isCvReady || corners.length !== 4 || activeItemIndex === -1) return;
+
+            const item = batchItems[activeItemIndex];
+            item.corners = corners.map(p => ({ ...p }));
+            item.rotationAngle = rotationAngle;
+
+            const dataUrl = renderWarpedDataUrl(item, resultCanvas);
+            item.resultDataUrl = dataUrl;
+
+            const thumbImg = batchThumbnails.children[activeItemIndex]?.querySelector('img');
+            if (thumbImg) thumbImg.src = dataUrl;
+        }
+
+        function renderWarpedDataUrl(item, targetOutputCanvas = null) {
+            if (!isCvReady) return '';
+
+            let src = null, dst = null, srcTri = null, dstTri = null, M = null;
+            try {
+                src = cv.imread(item.sourceCanvas);
+                dst = new cv.Mat();
+
+                srcTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
+                    item.corners[0].x, item.corners[0].y,
+                    item.corners[1].x, item.corners[1].y,
+                    item.corners[2].x, item.corners[2].y,
+                    item.corners[3].x, item.corners[3].y
+                ]);
+
+                dstTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
+                    0, 0,
+                    CARD_WIDTH, 0,
+                    CARD_WIDTH, CARD_HEIGHT,
+                    0, CARD_HEIGHT
+                ]);
+
+                M = cv.getPerspectiveTransform(srcTri, dstTri);
+                let dsize = new cv.Size(CARD_WIDTH, CARD_HEIGHT);
+                cv.warpPerspective(src, dst, M, dsize, cv.INTER_CUBIC, cv.BORDER_CONSTANT, new cv.Scalar());
+
+                // Áp dụng tự động cân bằng sáng (CLAHE trên kênh L của CIE Lab) & tăng độ sắc nét (Unsharp Mask)
+                if (enhanceToggle && enhanceToggle.checked) {
+                    applyAutoEnhanceAndSharpen(dst);
+                }
+
+                const tempCanvas = document.createElement('canvas');
+                tempCanvas.width = CARD_WIDTH;
+                tempCanvas.height = CARD_HEIGHT;
+                cv.imshow(tempCanvas, dst);
+
+                const outCanvas = targetOutputCanvas || document.createElement('canvas');
+                const outCtx = outCanvas.getContext('2d');
+                const isVertical = (item.rotationAngle % 180 !== 0);
+
+                outCanvas.width = isVertical ? CARD_HEIGHT : CARD_WIDTH;
+                outCanvas.height = isVertical ? CARD_WIDTH : CARD_HEIGHT;
+
+                outCtx.save();
+                outCtx.clearRect(0, 0, outCanvas.width, outCanvas.height);
+                outCtx.translate(outCanvas.width / 2, outCanvas.height / 2);
+                outCtx.rotate((item.rotationAngle * Math.PI) / 180);
+                outCtx.drawImage(tempCanvas, -CARD_WIDTH / 2, -CARD_HEIGHT / 2);
+                outCtx.restore();
+
+                return outCanvas.toDataURL('image/jpeg', 0.96);
+            } catch (err) {
+                console.error('[OpenCV] Lỗi warpPerspective:', err);
+                return '';
+            } finally {
+                if (src) src.delete();
+                if (dst) dst.delete();
+                if (srcTri) srcTri.delete();
+                if (dstTri) dstTri.delete();
+                if (M) M.delete();
+            }
+        }
+
+        /**
+         * Tự động cân bằng sáng cục bộ (CLAHE) và tăng độ sắc nét (Unsharp Mask) trực tiếp trên Mat RGBA
+         */
+        function applyAutoEnhanceAndSharpen(rgbaMat) {
+            let rgb = null, lab = null, labPlanes = null, lChan = null, lEnhanced = null, clahe = null, blurred = null;
+            try {
+                rgb = new cv.Mat();
+                lab = new cv.Mat();
+                labPlanes = new cv.MatVector();
+
+                // 1. Cân bằng sáng thông minh trên kênh độ sáng L (không làm sai lệch màu sắc thẻ)
+                cv.cvtColor(rgbaMat, rgb, cv.COLOR_RGBA2RGB);
+                cv.cvtColor(rgb, lab, cv.COLOR_RGB2Lab);
+                cv.split(lab, labPlanes);
+
+                lChan = labPlanes.get(0);
+                lEnhanced = new cv.Mat();
+                clahe = new cv.CLAHE(1.6, new cv.Size(8, 8));
+                clahe.apply(lChan, lEnhanced);
+
+                labPlanes.set(0, lEnhanced);
+                cv.merge(labPlanes, lab);
+                cv.cvtColor(lab, rgb, cv.COLOR_Lab2RGB);
+
+                // 2. Tăng độ sắc nét (Unsharp Masking) giúp chữ và số CCCD rõ nét
+                blurred = new cv.Mat();
+                cv.GaussianBlur(rgb, blurred, new cv.Size(0, 0), 1.5);
+                cv.addWeighted(rgb, 1.35, blurred, -0.35, 0, rgb);
+
+                cv.cvtColor(rgb, rgbaMat, cv.COLOR_RGB2RGBA);
+            } catch (err) {
+                console.warn('[OpenCV] Lỗi khi cân bằng sáng/làm nét:', err);
+            } finally {
+                if (rgb) rgb.delete();
+                if (lab) lab.delete();
+                if (lChan) lChan.delete();
+                if (lEnhanced) lEnhanced.delete();
+                if (labPlanes) labPlanes.delete();
+                if (clahe) clahe.delete();
+                if (blurred) blurred.delete();
+            }
+        }
+
+        /**
+         * 7. TIỆN ÍCH XOAY 90 ĐỘ & TẢI ẢNH CHẤT LƯỢNG CAO (ĐƠN LẺ & HÀNG LOẠT ZIP)
+         */
+        enhanceToggle.addEventListener('change', () => {
+            batchItems.forEach((item, idx) => {
+                item.resultDataUrl = renderWarpedDataUrl(item, idx === activeItemIndex ? resultCanvas : null);
+                const thumbImg = batchThumbnails.children[idx]?.querySelector('img');
+                if (thumbImg) thumbImg.src = item.resultDataUrl;
+            });
+            showToast(enhanceToggle.checked ? 'Đã bật tự động cân bằng sáng & làm nét.' : 'Đã tắt bộ lọc tăng cường ảnh.', 'info');
+        });
+
+        rotateResultBtn.addEventListener('click', () => {
+            rotationAngle = (rotationAngle + 90) % 360;
+            warpAndRenderResult();
+        });
+
+        function downloadResultImage(format) {
+            if (resultCanvas.width === 0 || activeItemIndex === -1) return;
+
+            const mimeType = format === 'png' ? 'image/png' : 'image/jpeg';
+            const quality = format === 'png' ? 1.0 : 0.96;
+            const extension = format === 'png' ? 'png' : 'jpg';
+
+            const item = batchItems[activeItemIndex];
+            const fileName = `${item.name}_ChuanID1.${extension}`;
+
+            const dataUrl = resultCanvas.toDataURL(mimeType, quality);
+            const link = document.createElement('a');
+            link.download = fileName;
+            link.href = dataUrl;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+
+            showToast(`Đã tải xuống ${fileName}`, 'success');
+        }
+
+        downloadJpgBtn.addEventListener('click', () => downloadResultImage('jpg'));
+        downloadPngBtn.addEventListener('click', () => downloadResultImage('png'));
+
+        downloadAllZipBtn.addEventListener('click', async () => {
+            if (batchItems.length === 0) return;
+            if (typeof JSZip === 'undefined') {
+                showToast('Thư viện nén ZIP chưa sẵn sàng, vui lòng thử lại.', 'error');
+                return;
+            }
+
+            showToast(`Đang đóng gói ${batchItems.length} ảnh vào file ZIP...`, 'info');
+            const zip = new JSZip();
+
+            batchItems.forEach((item, idx) => {
+                const base64Data = item.resultDataUrl.split(',')[1];
+                const safeName = `${String(idx + 1).padStart(2, '0')}_${item.name}.jpg`;
+                zip.file(safeName, base64Data, { base64: true });
+            });
+
+            const content = await zip.generateAsync({ type: 'blob' });
+            const timestamp = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '');
+            const zipName = `CCCD_HangLoat_${timestamp}.zip`;
+
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(content);
+            link.download = zipName;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            URL.revokeObjectURL(link.href);
+
+            showToast(`Đã tải xuống ${zipName}`, 'success');
+        });
+    </script>
+</body>
+</html>
